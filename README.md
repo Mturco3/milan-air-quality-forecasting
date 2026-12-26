@@ -48,8 +48,8 @@ Chronological split, test period June 6-30, 2025 (470 hours). The baseline alway
 You need your own free OpenAQ API key to download the data: create a free account on [OpenAQ](https://openaq.org) and copy the API key from your account settings. Open-Meteo needs no key.
 
 ```bash
-git clone https://github.com/Mturco3/milan-air-quality-forecasting.git
-cd milan-air-quality-forecasting
+git clone https://github.com/Mturco3/milan-air-quality-no2.git
+cd milan-air-quality-no2
 python -m venv .venv
 .venv\Scripts\activate            # Windows; on macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
