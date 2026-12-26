@@ -48,3 +48,6 @@ ENV/
 dist/
 build/
 *.egg-info/
+
+# Private planning notes
+/Resources

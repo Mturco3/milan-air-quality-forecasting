@@ -1,101 +1,88 @@
-# REST API Homework - Air Quality Analysis for Milan
+# Milan Air Quality: NO₂ and Weather
 
-## Project Overview
+> Hourly NO₂ in central Milan (January-June 2025) from the OpenAQ and Open-Meteo REST APIs: how much of it can weather and the time of day explain?
 
-This project demonstrates a comprehensive data science workflow for air quality forecasting in Milan, Italy. The analysis integrates data from two independent REST APIs to predict NO₂ concentrations using meteorological variables, revealing critical insights about urban air pollution patterns and their relationship to weather conditions.
+## TL;DR
+- **Problem:** NO₂ is a traffic-related pollutant with health effects. Can hourly NO₂ in Milan be estimated from same-hour weather, and does the daily and weekly traffic cycle add information?
+- **Approach:** download hourly air quality from OpenAQ (7 monitoring locations within 5 km of the city centre) and hourly weather from Open-Meteo, merge them into one city-level series, explore it, then fit Linear Regression, Random Forest and Gradient Boosting on a chronological train-test split (test: June 6-30, 2025).
+- **Result:** weather alone does not generalise to the unseen month (R² below 0 for every model). Adding hour of day and day of week lifts Gradient Boosting to **R² 0.25 and MAE 6.45 µg/m³**, against MAE 11.18 for a mean baseline.
+- **Stack:** Python, REST APIs (openaq, openmeteo-requests), pandas, scikit-learn, matplotlib, Jupyter.
 
-## Data Sources
+## Demo
+![Mean NO₂ by hour of day and by day of week](Images/temporal_patterns.png)
 
-- **OpenAQ API**: Air quality measurements from multiple monitoring stations across Milan
-- **Open-Meteo API**: Hourly meteorological data (temperature, humidity, wind speed, precipitation)
-- **Study Period**: January 1 - June 30, 2025
-- **Geographic Scope**: 5km radius around central Milan (45.46427°N, 9.18951°E)
+Mean NO₂ peaks at 9:00 (37.8 µg/m³), falls to its daily minimum at 16:00 (17.2 µg/m³) and rises again towards midnight. Over the week it rises from Monday to Friday and is lowest on Sunday. The dashed lines mark 8:00 and 18:00 for reference. The full analysis is in [notebooks/air_quality_analysis.ipynb](notebooks/air_quality_analysis.ipynb).
 
-## Workflow
+## Data
+The data is not stored in the repo: the notebook downloads it from two public APIs and saves it to `data/` (gitignored).
 
-### 1. Data Retrieval
-- **OpenAQ Data**: Retrieved air quality measurements from all sensors within 5km of central Milan
-- **Weather Data**: Downloaded hourly meteorological variables from Open-Meteo archive API
-- **Export Strategy**: All data immediately saved to CSV files for reproducibility
+| Source | Content | Size |
+|--------|---------|------|
+| [OpenAQ API v3](https://docs.openaq.org/) | Hourly NO₂, O₃, CO, PM2.5, PM10 from 5 ARPA Lombardia reference stations and 2 low-cost sensors within 5 km of 45.46427°N, 9.18951°E. Needs a free API key. | 67,578 rows (`data/raw/data_air_quality_milan.csv`) |
+| [Open-Meteo archive API](https://open-meteo.com/en/docs/historical-weather-api) | Hourly temperature (°C), relative humidity (%), wind speed (m/s), precipitation (mm) for the same point. No key needed. | 4,344 hours (`data/raw/data_weather_milan.csv`) |
 
-### 2. Data Cleaning and Integration
-- **Timezone Conversion**: UTC timestamps converted to Europe/Rome local time
-- **Spatial Aggregation**: Multiple sensors averaged to city-level hourly measurements
-- **Pollutant Selection**: Focused on regulatory pollutants (PM2.5, O₃, NO₂, CO, PM10)
-- **Missing Value Handling**: Forward-fill and backward-fill imputation applied
-- **Data Merger**: Air quality and weather datasets joined on hourly timestamps
+Measurements from several sensors for the same pollutant and hour are averaged into one city-level value. After merging on local time (Europe/Rome), the dataset has **2,347 hours** (`data/processed/data_weather_air_quality_milan.csv`). OpenAQ coverage is sparse from January to March (about four to five observed hours per day at the reference stations), so only 431 of those hours fall in the first three months.
 
-### 3. Exploratory Data Analysis
-- **Distribution Analysis**: Examined pollutant concentration patterns and meteorological variables
-- **Correlation Analysis**: Identified relationships between pollutants and weather factors
-- **Temporal Patterns**: Analyzed seasonal trends, diurnal cycles, and day-of-week effects
-- **Rolling Averages**: Applied 24-hour and 7-day smoothing to reveal underlying trends
+## Approach
+1. **Retrieval:** query OpenAQ for every sensor at the 7 locations, paging through all hourly measurements (1,000 per call, one call per second for the rate limit), and Open-Meteo for the same period; save both to `data/raw/`.
+2. **Cleaning and merging:** convert UTC to local time, average sensors per pollutant and hour, keep PM2.5, O₃, NO₂, CO and PM10, drop hours with more than two missing pollutants, inner-join with the weather and fill the few remaining gaps (forward, then backward fill).
+3. **Exploration:** distributions, correlations, monthly trends, 24-hour and 7-day rolling averages, NO₂ by hour of day and day of week.
+4. **Modelling:** predict hourly NO₂ from temperature, humidity, wind speed and precipitation with Linear Regression, Random Forest and Gradient Boosting, evaluated on a chronological 80/20 split (train January 1 to June 6, test June 6 to 30). A random split is run only for comparison. A second set of models adds one-hot hour of day and day of week.
 
-### 4. Regression Modeling
-- **Target Variable**: Hourly NO₂ concentrations
-- **Predictors**: Temperature, relative humidity, wind speed, precipitation
-- **Models Tested**: Linear Regression, Random Forest, Gradient Boosting
-- **Evaluation**: 80/20 train-test split with comprehensive performance metrics
+## Results
+Chronological split, test period June 6-30, 2025 (470 hours). The baseline always predicts the training mean of NO₂.
 
-## Key Findings
+| Model | R² weather only | MAE weather only (µg/m³) | R² weather + time | MAE weather + time (µg/m³) |
+|-------|-----------------|--------------------------|-------------------|----------------------------|
+| Linear Regression | -0.60 | 10.01 | -0.40 | 9.63 |
+| Random Forest | -0.22 | 7.98 | 0.07 | 6.98 |
+| Gradient Boosting | -0.08 | 7.78 | **0.25** | **6.45** |
+| Mean baseline | -0.42 | 11.18 | - | - |
 
-### Traffic Dominance
-- **Rush Hour Patterns**: Clear bimodal peaks at 8 AM and 6 PM in NO₂ concentrations
-- **Weekday Effect**: Consistently higher NO₂ on weekdays compared to weekends
-- **Traffic Signature**: Unmistakable evidence that vehicular traffic is the dominant NO₂ source
+- **Weather only:** the tree ensembles reduce the absolute error compared with the baseline, but no model explains the variance within June. June is much warmer than the training period (mean 27.3 °C versus 14.3 °C) and has lower NO₂ (20.6 versus 27.4 µg/m³), so all models under-predict it on average.
+- **Random split for comparison:** the same weather-only models reach R² 0.27 (Linear Regression), 0.37 (Random Forest) and 0.38 (Gradient Boosting), because neighbouring hours fall in both training and test sets. A random split would overstate the results.
+- **Weather + time:** the daily and weekly cycle improves every model; Gradient Boosting gives the best result in the notebook.
+- **Exploration:** NO₂ falls from about 40 µg/m³ in January-February to 20 µg/m³ in June while ozone rises from 8 to 99 µg/m³; ozone and temperature have r = 0.78, NO₂ and ozone r = -0.63. In the linear model, each additional m/s of wind lowers predicted NO₂ by about 3.3 µg/m³ and each additional °C by about 1.2 µg/m³.
 
-### Seasonal Patterns
-- **Winter-Spring Transition**: Primary pollutants (NO₂, PM2.5, CO) decline from winter to spring
-- **Temperature Inversion**: Higher concentrations in winter due to reduced atmospheric mixing
-- **Ozone Formation**: O₃ increases with temperature, showing photochemical formation patterns
+## How to run
+You need your own free OpenAQ API key to download the data: create a free account on [OpenAQ](https://openaq.org) and copy the API key from your account settings. Open-Meteo needs no key.
 
-### Meteorological Relationships
-- **Temperature Effect**: Strong negative correlation with primary pollutants (-1.35 coefficient)
-- **Wind Dispersion**: Wind speed effectively disperses pollutants (-0.82 coefficient)
-- **Humidity/Precipitation**: Moderate effects on pollutant removal
-- **Explained Variance**: Meteorology accounts for ~48% of NO₂ variability
+```bash
+git clone https://github.com/Mturco3/milan-air-quality-forecasting.git
+cd milan-air-quality-forecasting
+python -m venv .venv
+.venv\Scripts\activate            # Windows; on macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+copy .env.example .env            # Windows; on macOS/Linux: cp .env.example .env
+```
 
-### Model Performance
-- **Random Forest Superior**: Best performance (R² = 0.48, lowest MAE/MSE)
-- **Non-linear Advantage**: Ensemble methods outperform linear regression by ~14 percentage points
-- **Residual Quality**: Random Forest shows most stable, unbiased prediction errors
+Open `.env` and insert your key after `OPENAQ_API_KEY=`. Then run the notebook, which downloads the data (a few minutes, because of the OpenAQ rate limit), runs the analysis and saves the figures to `Images/`:
 
-### Correlation Insights
-- **Inter-pollutant Correlation**: PM2.5, PM10, NO₂, CO strongly correlated (r > 0.6) - shared traffic sources
-- **Ozone Independence**: O₃ negatively correlated with NO₂ (r ≈ -0.4), confirming distinct formation mechanisms
-- **Weather-Pollution Coupling**: Strong relationships between meteorology and pollutant concentrations
+```bash
+jupyter nbconvert --to notebook --execute --inplace notebooks/air_quality_analysis.ipynb
+```
 
-## Results Summary
+Once the CSV files exist in `data/raw/`, the API cells (Section 1) can be skipped when re-running the analysis interactively.
 
-### Model Performance Comparison
-| Model | R² | MAE | RMSE |
-|-------|----|----|------|
-| Random Forest | 0.48 | 10.85 | 11.55 |
-| Gradient Boosting | 0.42 | 11.61 | 12.16 |
-| Linear Regression | 0.34 | 12.23 | 12.95 |
-| Baseline (Mean) | -0.01 | 15.18 | 16.01 |
+## Project structure
+```
+notebooks/air_quality_analysis.ipynb  # data retrieval, cleaning, exploration and models
+Images/                               # figures saved by the notebook
+data/raw/                             # API downloads (created by the notebook, gitignored)
+data/processed/                       # merged hourly dataset (created by the notebook, gitignored)
+.env.example                          # template for the OpenAQ API key
+requirements.txt
+```
 
-### Critical Limitations
-- **Missing Traffic Data**: No direct representation of vehicle emissions (52% unexplained variance likely traffic-related)
-- **Limited Features**: Only 4 meteorological predictors used
-- **Temporal Constraints**: 3-month window, missing summer dynamics
-- **Spatial Simplification**: Single-point aggregation ignores intra-urban gradients
+## Limitations and next steps
+- **Data coverage:** OpenAQ has few observations for January-March 2025, so the winter part of the series rests on fewer hours than the spring part.
+- **One test period:** the scores come from a single chronological split whose test month is warmer than the training data; they measure extrapolation to a new season as much as prediction.
+- **No emission data:** there are no traffic counts or emission estimates; hour of day and day of week are only rough proxies for traffic.
+- **Few features and one city-level series:** four weather variables, no lagged values, and all sensors averaged into one value per hour, which hides differences between traffic and background sites.
+- **Next steps:** add wind direction, boundary layer height and lagged values to build a real 24-hour forecast, evaluate with rolling-origin cross-validation over a full year, and model the reference stations separately.
 
-## Operational Implications
+## Authors
+Michele Turco, Data Science in Action course project (LUISS, 2026).
 
-### Policy Insights
-- **Traffic Management**: Rush hour restrictions could measurably reduce NO₂ exposure
-- **Weather-Based Forecasting**: Meteorological conditions enable 1-2 day pollution forecasts
-- **Health Warnings**: Model supports early warning systems during unfavorable weather
-
-### Future Enhancements
-1. **Traffic Data Integration** (Highest Priority): Vehicle counts, emission estimates
-2. **Feature Expansion**: Atmospheric pressure, solar radiation, wind direction
-3. **Temporal Modeling**: ARIMA/LSTM for better time-series capture
-4. **Uncertainty Quantification**: Confidence intervals for operational decisions
-
-## Author
-
-Michele Turco
-Data Science in Action - University Course  
-February 2026
+## License
+No license has been chosen yet.
